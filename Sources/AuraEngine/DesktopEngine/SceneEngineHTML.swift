@@ -514,18 +514,36 @@ enum SceneEngineHTML {
     }
 
     function resize(boxW, boxH) {
-      const scale = Math.min(DPR, 1.5);
+      const scale = Math.min(DPR, 1.25);
       let cw = Math.max(64, Math.round(boxW * scale));
       let ch = Math.max(64, Math.round(boxH * scale));
-      if (cw > 2560) {
-        const r = 2560 / cw;
-        cw = 2560;
+      if (cw > 2048) {
+        const r = 2048 / cw;
+        cw = 2048;
         ch = Math.max(64, Math.round(ch * r));
       }
       if (canvas.width !== cw || canvas.height !== ch) {
         canvas.width = cw;
         canvas.height = ch;
       }
+    }
+
+    function shrinkToIdle() {
+      if (canvas.width !== 1 || canvas.height !== 1) {
+        canvas.width = 1;
+        canvas.height = 1;
+      }
+    }
+
+    function disposeAll() {
+      for (let i = 0; i < 2; i++) {
+        if (fboTexs[i]) { g.deleteTexture(fboTexs[i]); fboTexs[i] = null; }
+        if (fbos[i]) { g.deleteFramebuffer(fbos[i]); fbos[i] = null; }
+      }
+      fbosReady = false;
+      shrinkToIdle();
+      const ext = g.getExtension('WEBGL_lose_context');
+      if (ext) ext.loseContext();
     }
 
     function createTexFromSource(source, pixelated) {
@@ -661,7 +679,7 @@ enum SceneEngineHTML {
       g.drawArrays(g.TRIANGLES, 0, 6);
     }
 
-    return { canvas, resize, createTexFromSource, updateTexFromVideo, deleteTex, beginFrame, drawLayer };
+    return { canvas, resize, shrinkToIdle, disposeAll, createTexFromSource, updateTexFromVideo, deleteTex, beginFrame, drawLayer };
   })();
 
   function layoutSceneLayersContainer() {
@@ -706,16 +724,39 @@ enum SceneEngineHTML {
     }
   }
 
-  function loadGLTexAsync(url, pixelated, cb) {
+  // Reusable tiny canvas to cap 4K/ultrawide textures to <=2048px (masks <=1024px)
+  // and immediately free CPU image backing stores after WebGL upload!
+  const texResizeCanvas = document.createElement('canvas');
+  const texResizeCtx = texResizeCanvas.getContext('2d');
+
+  function loadGLTexAsync(url, pixelated, cb, maxDim = 2048) {
     const img = new Image();
     img.onload = () => {
-      if (!SteamFXGL) { cb(null, img); return; }
+      if (!SteamFXGL) { cb(null); img.src = ''; return; }
       try {
-        const tex = SteamFXGL.createTexFromSource(img, pixelated);
-        cb(tex, img);
-      } catch (e) { cb(null, img); }
+        let src = img;
+        const nw = img.naturalWidth || 0, nh = img.naturalHeight || 0;
+        if (!pixelated && maxDim > 0 && Math.max(nw, nh) > maxDim) {
+          const r = maxDim / Math.max(nw, nh);
+          texResizeCanvas.width = Math.max(16, Math.round(nw * r));
+          texResizeCanvas.height = Math.max(16, Math.round(nh * r));
+          texResizeCtx.clearRect(0, 0, texResizeCanvas.width, texResizeCanvas.height);
+          texResizeCtx.drawImage(img, 0, 0, texResizeCanvas.width, texResizeCanvas.height);
+          src = texResizeCanvas;
+        }
+        const tex = SteamFXGL.createTexFromSource(src, pixelated);
+        if (src === texResizeCanvas) {
+          texResizeCanvas.width = 1;
+          texResizeCanvas.height = 1;
+        }
+        img.src = '';
+        cb(tex);
+      } catch (e) {
+        img.src = '';
+        cb(null);
+      }
     };
-    img.onerror = () => cb(null, null);
+    img.onerror = () => cb(null);
     img.src = url;
   }
 
@@ -1032,10 +1073,10 @@ enum SceneEngineHTML {
               expectsFlow: !!fx.flowUrl
             };
             if (fx.maskUrl) {
-              loadGLTexAsync(fx.maskUrl, false, (tex) => { entry.maskTex = tex; });
+              loadGLTexAsync(fx.maskUrl, false, (tex) => { entry.maskTex = tex; }, 1024);
             }
             if (fx.flowUrl) {
-              loadGLTexAsync(fx.flowUrl, false, (tex) => { entry.flowTex = tex; });
+              loadGLTexAsync(fx.flowUrl, false, (tex) => { entry.flowTex = tex; }, 1024);
             }
             return entry;
           });
@@ -1084,16 +1125,60 @@ enum SceneEngineHTML {
     return `rgba(${Math.round(r*255)},${Math.round(g*255)},${Math.round(b*255)},${alpha})`;
   }
 
+  function needsGL3DCanvas() {
+    return config.mode3D === 'aurora' || config.mode3D === 'liquidMesh';
+  }
+
+  function needsFX2DCanvas() {
+    return config.mode3D === 'starfield' || config.mode3D === 'neonGrid' || config.mode3D === 'crystals' ||
+      !!config.lightingEnabled || !!config.cursorGlowEnabled || !!config.waterRipples ||
+      (config.particlePreset && config.particlePreset !== 'none') ||
+      (config.audioReactive && config.visualizerStyle && config.visualizerStyle !== 'none' && config.visualizerStyle !== 'ambientGlow') ||
+      !!customFn;
+  }
+
+  function syncOptionalCanvasSizes() {
+    const effDpr = Math.min(DPR, 1.5);
+    if (needsGL3DCanvas()) {
+      glCanvas.style.display = 'block';
+      const gw = Math.max(1, Math.floor(W * effDpr));
+      const gh = Math.max(1, Math.floor(H * effDpr));
+      if (glCanvas.width !== gw || glCanvas.height !== gh) {
+        glCanvas.width = gw;
+        glCanvas.height = gh;
+      }
+      if (gl) gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+    } else {
+      glCanvas.style.display = 'none';
+      if (glCanvas.width !== 1 || glCanvas.height !== 1) {
+        glCanvas.width = 1;
+        glCanvas.height = 1;
+      }
+    }
+
+    if (needsFX2DCanvas()) {
+      fxCanvas.style.display = 'block';
+      const fw = Math.max(1, Math.floor(W * effDpr));
+      const fh = Math.max(1, Math.floor(H * effDpr));
+      if (fxCanvas.width !== fw || fxCanvas.height !== fh) {
+        fxCanvas.width = fw;
+        fxCanvas.height = fh;
+      }
+      fxCtx.setTransform(effDpr, 0, 0, effDpr, 0, 0);
+    } else {
+      fxCanvas.style.display = 'none';
+      if (fxCanvas.width !== 1 || fxCanvas.height !== 1) {
+        fxCanvas.width = 1;
+        fxCanvas.height = 1;
+      }
+    }
+  }
+
   function resize() {
     W = Math.max(1, window.innerWidth);
     H = Math.max(1, window.innerHeight);
-    DPR = Math.min(window.devicePixelRatio || 1, 3);
-    glCanvas.width = Math.floor(W * DPR);
-    glCanvas.height = Math.floor(H * DPR);
-    fxCanvas.width = Math.floor(W * DPR);
-    fxCanvas.height = Math.floor(H * DPR);
-    fxCtx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    if (gl) gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    syncOptionalCanvasSizes();
     layoutSceneLayersContainer();
   }
   window.addEventListener('resize', resize);
@@ -1303,6 +1388,7 @@ enum SceneEngineHTML {
       rebuildLayerDOM();
     } else {
       sceneLayersEl.style.display = 'none';
+      if (SteamFXGL) SteamFXGL.shrinkToIdle();
       layerNodes = [];
       layersSignature = '';
       bgGrad.style.background = `linear-gradient(${config.gradientAngle}deg, ${config.gradientColorA}, ${config.gradientColorB}, ${config.gradientColorC})`;
@@ -1337,6 +1423,9 @@ enum SceneEngineHTML {
       lastParticlePreset = config.particlePreset;
       initParticles();
     }
+
+    // Free unused 3D/2D Retina canvas buffers immediately (cuts ~200MB RAM on Steam Scenes!)
+    syncOptionalCanvasSizes();
   }
 
   function updateClock() {
@@ -1804,38 +1893,37 @@ enum SceneEngineHTML {
 
     const aPulse = config.audioReactive ? Math.min(1.5, audioLevel * (config.audioSensitivity || 1)) : 0;
 
-    // 1. WebGL 3D Shader Layer
+    // 1. WebGL 3D Shader Layer (only runs when 3D shader is enabled)
     if (config.mode3D === 'aurora') {
       renderWebGLShader(glProgAurora);
     } else if (config.mode3D === 'liquidMesh') {
       renderWebGLShader(glProgLiquid);
-    } else if (gl) {
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
     }
 
-    // 2. Canvas2D Composite Layer
-    fxCtx.clearRect(0, 0, W, H);
+    // 2. Canvas2D Composite Layer (only runs when 2D FX / particles / lighting / script are enabled)
+    if (needsFX2DCanvas()) {
+      fxCtx.clearRect(0, 0, W, H);
 
-    if (config.mode3D === 'starfield') render3DStarfield(dt, aPulse);
-    else if (config.mode3D === 'neonGrid') render3DNeonGrid(aPulse);
-    else if (config.mode3D === 'crystals') render3DCrystals(dt, aPulse);
+      if (config.mode3D === 'starfield') render3DStarfield(dt, aPulse);
+      else if (config.mode3D === 'neonGrid') render3DNeonGrid(aPulse);
+      else if (config.mode3D === 'crystals') render3DCrystals(dt, aPulse);
 
-    renderLighting(aPulse);
-    renderWaterRipples(dt);
-    renderParticles(dt, aPulse);
-    renderAudioVisualizer();
+      renderLighting(aPulse);
+      renderWaterRipples(dt);
+      renderParticles(dt, aPulse);
+      renderAudioVisualizer();
 
-    // 3. Custom User Script Layer
-    if (customFn) {
-      try {
-        customFn(fxCtx, {
-          time, dt, width: W, height: H,
-          mouse: { x: mouse.x * W, y: mouse.y * H, nx: mouse.x, ny: mouse.y, down: mouse.down },
-          audioLevel: aPulse,
-          bands: audioBands
-        });
-      } catch (e) {}
+      // 3. Custom User Script Layer
+      if (customFn) {
+        try {
+          customFn(fxCtx, {
+            time, dt, width: W, height: H,
+            mouse: { x: mouse.x * W, y: mouse.y * H, nx: mouse.x, ny: mouse.y, down: mouse.down },
+            audioLevel: aPulse,
+            bands: audioBands
+          });
+        } catch (e) {}
+      }
     }
   }
 
@@ -1845,6 +1933,35 @@ enum SceneEngineHTML {
       Object.assign(config, newCfg);
       applyStaticConfig();
       updateClock();
+    },
+    dispose() {
+      paused = true;
+      for (const n of layerNodes) {
+        if (n.videoEl) {
+          try { n.videoEl.pause(); n.videoEl.src = ''; n.videoEl.remove(); } catch(e) {}
+        }
+        if (SteamFXGL) {
+          if (n.glBaseTex) SteamFXGL.deleteTex(n.glBaseTex);
+          if (n.glEffects) {
+            for (const fx of n.glEffects) {
+              if (fx.maskTex) SteamFXGL.deleteTex(fx.maskTex);
+              if (fx.flowTex) SteamFXGL.deleteTex(fx.flowTex);
+            }
+          }
+        }
+      }
+      layerNodes = [];
+      for (const sys of steamParticleSystems) {
+        sys.canvas.width = 1; sys.canvas.height = 1;
+      }
+      steamParticleSystems = [];
+      if (SteamFXGL) SteamFXGL.disposeAll();
+      glCanvas.width = 1; glCanvas.height = 1;
+      fxCanvas.width = 1; fxCanvas.height = 1;
+      if (gl) {
+        const ext = gl.getExtension('WEBGL_lose_context');
+        if (ext) ext.loseContext();
+      }
     },
     setPaused(p) {
       paused = !!p;

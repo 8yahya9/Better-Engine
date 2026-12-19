@@ -100,6 +100,7 @@ final class SceneWallpaperView: NSView, WallpaperRendererView, WKNavigationDeleg
     }
 
     func teardown() {
+        webView.evaluateJavaScript("window.auraScene && window.auraScene.dispose();", completionHandler: nil)
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.loadHTMLString("", baseURL: nil)
