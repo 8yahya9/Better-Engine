@@ -195,13 +195,32 @@ final class DesktopWindowController: ObservableObject {
             let overlay: NSHostingView<RainmeterDesktopOverlayView>
 
             if let existing = entries[sid] {
-                existing.renderer?.teardown()
-                existing.renderer?.removeFromSuperview()
                 window = existing.window
                 container = existing.container
                 overlay = existing.widgetOverlay
                 window.setFrame(screen.frame, display: true)
                 container.frame = NSRect(origin: .zero, size: screen.frame.size)
+
+                // Fast path: reuse existing SceneWallpaperView in-place so switching Scene wallpapers
+                // never spawns a duplicate WebKit.WebContent process!
+                if wallpaper.type == .scene, let existingScene = existing.renderer as? SceneWallpaperView {
+                    existingScene.updateSceneConfig(wallpaper.sceneConfig ?? SceneConfig(), settings: wallpaper.settings)
+                    existingScene.setMuted(isMuted)
+                    existingScene.setPaused(isPaused)
+                    window.orderBack(nil)
+                    entries[sid] = ActiveDisplayEntry(
+                        window: window,
+                        container: container,
+                        renderer: existingScene,
+                        widgetOverlay: overlay,
+                        wallpaperID: wallpaper.id,
+                        mouseTrackingEnabled: Self.wallpaperUsesMouse(wallpaper)
+                    )
+                    continue
+                }
+
+                existing.renderer?.teardown()
+                existing.renderer?.removeFromSuperview()
             } else {
                 window = DesktopWallpaperWindow(for: screen)
                 let bounds = NSRect(origin: .zero, size: screen.frame.size)

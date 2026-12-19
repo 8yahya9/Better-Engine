@@ -8,7 +8,7 @@ import CoreGraphics
 /// flow map, and particle sprite at native resolution, and preserves authentic transforms, blend modes,
 /// masked shader effects, and particle physics.
 enum SteamSceneParser {
-    static let currentParserVersion: Int = 4
+    static let currentParserVersion: Int = 5
 
     struct ParsedSteamScene {
         let orthoWidth: Double

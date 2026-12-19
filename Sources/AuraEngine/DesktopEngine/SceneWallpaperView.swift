@@ -103,7 +103,6 @@ final class SceneWallpaperView: NSView, WallpaperRendererView, WKNavigationDeleg
         webView.evaluateJavaScript("window.auraScene && window.auraScene.dispose();", completionHandler: nil)
         webView.stopLoading()
         webView.navigationDelegate = nil
-        webView.loadHTMLString("", baseURL: nil)
         webView.removeFromSuperview()
     }
 

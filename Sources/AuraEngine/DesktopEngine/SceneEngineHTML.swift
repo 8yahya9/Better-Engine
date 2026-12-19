@@ -110,7 +110,8 @@ enum SceneEngineHTML {
   const clockDateEl = document.getElementById('clock-date');
 
   const fxCtx = fxCanvas.getContext('2d');
-  let gl = glCanvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: true });
+  // Lazy 3D WebGL context — never allocated on Steam Scenes that don't use 3D Aurora/Liquid shaders!
+  let gl = null;
 
   let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(window.devicePixelRatio || 1, 3);
   let paused = false;
@@ -135,22 +136,22 @@ enum SceneEngineHTML {
     imageParallax: 24,
     imageBreathing: 0.03,
     waterRipples: false,
-    mode3D: 'aurora',
+    mode3D: 'none',
     primaryColor: '#7c5cff',
     secondaryColor: '#00e5ff',
     accentColor: '#ff4fd8',
     speed3D: 1.0,
     cameraParallax: 0.65,
-    particlePreset: 'bokeh',
+    particlePreset: 'none',
     particleCount: 90,
     particleSpeed: 1.0,
     particleSize: 1.0,
     particleColor: '#a8e6ff',
     particleMouseForce: 0.7,
-    lightingEnabled: true,
+    lightingEnabled: false,
     lightOrbCount: 3,
     lightIntensity: 0.65,
-    cursorGlowEnabled: true,
+    cursorGlowEnabled: false,
     cursorGlowColor: '#5ce1e6',
     cursorGlowRadius: 260,
     vignetteStrength: 0.45,
@@ -1290,12 +1291,19 @@ enum SceneEngineHTML {
     }
   `;
 
-  if (gl) {
+  let gl3DInitialized = false;
+  function ensure3DGL() {
+    if (gl3DInitialized) return !!gl;
+    gl3DInitialized = true;
+    gl = glCanvas.getContext('webgl', { alpha: true, antialias: false, premultipliedAlpha: true });
+    if (!gl) return false;
     quadBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
     glProgAurora = createProgram(VS_QUAD, FS_AURORA);
     glProgLiquid = createProgram(VS_QUAD, FS_LIQUID);
+    gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+    return true;
   }
 
   // --- 3D Starfield & Crystal Geometry Init ---
@@ -1882,10 +1890,10 @@ enum SceneEngineHTML {
 
     const aPulse = config.audioReactive ? Math.min(1.5, audioLevel * (config.audioSensitivity || 1)) : 0;
 
-    // 1. WebGL 3D Shader Layer (only runs when 3D shader is enabled)
-    if (config.mode3D === 'aurora') {
+    // 1. WebGL 3D Shader Layer (lazily initializes WebGL only when 3D shader is enabled)
+    if (config.mode3D === 'aurora' && ensure3DGL()) {
       renderWebGLShader(glProgAurora);
-    } else if (config.mode3D === 'liquidMesh') {
+    } else if (config.mode3D === 'liquidMesh' && ensure3DGL()) {
       renderWebGLShader(glProgLiquid);
     }
 
