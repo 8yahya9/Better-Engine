@@ -19,9 +19,9 @@ A native macOS live wallpaper engine inspired by Wallpaper Engine — built with
 
 ---
 
-## Install (For Friends — Prebuilt App)
+## Installation
 
-1. Download **`Better-Engine-macOS.zip`** (from GitHub Releases or shared directly) and unzip it.
+1. Download **`Better-Engine-macOS.zip`** from the [Releases](https://github.com/8yahya9/Better-Engine/releases) page and unzip it.
 2. Drag **`Better Engine.app`** into your **`/Applications`** folder.
 3. Because the app is ad-hoc signed (not Apple-notarized), macOS may warn on first launch. Open Terminal once and run:
    ```bash
