@@ -724,39 +724,28 @@ enum SceneEngineHTML {
     }
   }
 
-  // Reusable tiny canvas to cap 4K/ultrawide textures to <=2048px (masks <=1024px)
-  // and immediately free CPU image backing stores after WebGL upload!
-  const texResizeCanvas = document.createElement('canvas');
-  const texResizeCtx = texResizeCanvas.getContext('2d');
-
-  function loadGLTexAsync(url, pixelated, cb, maxDim = 2048) {
+  function loadGLTexAsync(url, pixelated, cb) {
     const img = new Image();
     img.onload = () => {
-      if (!SteamFXGL) { cb(null); img.src = ''; return; }
+      if (!SteamFXGL) { img.onload = null; img.onerror = null; img.src = ''; cb(null); return; }
       try {
-        let src = img;
-        const nw = img.naturalWidth || 0, nh = img.naturalHeight || 0;
-        if (!pixelated && maxDim > 0 && Math.max(nw, nh) > maxDim) {
-          const r = maxDim / Math.max(nw, nh);
-          texResizeCanvas.width = Math.max(16, Math.round(nw * r));
-          texResizeCanvas.height = Math.max(16, Math.round(nh * r));
-          texResizeCtx.clearRect(0, 0, texResizeCanvas.width, texResizeCanvas.height);
-          texResizeCtx.drawImage(img, 0, 0, texResizeCanvas.width, texResizeCanvas.height);
-          src = texResizeCanvas;
-        }
-        const tex = SteamFXGL.createTexFromSource(src, pixelated);
-        if (src === texResizeCanvas) {
-          texResizeCanvas.width = 1;
-          texResizeCanvas.height = 1;
-        }
+        const tex = SteamFXGL.createTexFromSource(img, pixelated);
+        img.onload = null;
+        img.onerror = null;
         img.src = '';
         cb(tex);
       } catch (e) {
+        img.onload = null;
+        img.onerror = null;
         img.src = '';
         cb(null);
       }
     };
-    img.onerror = () => cb(null);
+    img.onerror = () => {
+      img.onload = null;
+      img.onerror = null;
+      cb(null);
+    };
     img.src = url;
   }
 
