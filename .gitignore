@@ -1,0 +1,17 @@
+# SwiftPM & Xcode
+.build/
+.swiftpm/
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+DerivedData/
+
+# Packaged app & release archives (attach release/*.zip to GitHub Releases instead)
+dist/
+release/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
